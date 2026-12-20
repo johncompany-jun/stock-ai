@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import { drizzle } from "drizzle-orm/d1";
-import { and, asc, desc, eq, gte, isNotNull, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { candles, contacts, fxPredictions, patternPicks, stockTrades, stocks, virtualPortfolioTrades, waitlist, watchlist } from "./db/schema";
 import {
   clearCookie,
@@ -1545,6 +1545,21 @@ app.delete("/api/watchlist/:id", requireOwner(), async (c) => {
     .set({ removedAt: now })
     .where(eq(watchlist.id, id));
   return c.json({ success: true });
+});
+
+app.post("/api/watchlist/bulk-delete", requireOwner(), async (c) => {
+  const db = drizzle(c.env.DB);
+  const body = (await c.req.json()) as { ids?: unknown };
+  const ids = Array.isArray(body.ids)
+    ? body.ids.map((v) => Number(v)).filter((n) => Number.isFinite(n) && n > 0)
+    : [];
+  if (!ids.length) return c.json({ error: "ids は必須" }, 400);
+  const now = Math.floor(Date.now() / 1000);
+  await db
+    .update(watchlist)
+    .set({ removedAt: now })
+    .where(and(inArray(watchlist.id, ids), isNull(watchlist.removedAt)));
+  return c.json({ success: true, removed: ids.length });
 });
 
 app.post("/api/portfolio/sell", requireOwner(), async (c) => {

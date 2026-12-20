@@ -476,6 +476,8 @@ const watchlistItems = ref<WatchlistItem[]>([]);
 const watchlistLoading = ref(false);
 const watching = ref<Record<string, boolean>>({});
 const removingWatch = ref<Record<number, boolean>>({});
+const selectedWatchIds = ref<Set<number>>(new Set());
+const bulkRemoving = ref(false);
 
 const fetchWatchlist = async () => {
   watchlistLoading.value = true;
@@ -484,6 +486,8 @@ const fetchWatchlist = async () => {
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const j = (await r.json()) as { items: WatchlistItem[] };
     watchlistItems.value = j.items;
+    const validIds = new Set(j.items.map((w) => w.id));
+    selectedWatchIds.value = new Set(Array.from(selectedWatchIds.value).filter((id) => validIds.has(id)));
   } finally {
     watchlistLoading.value = false;
   }
@@ -534,6 +538,52 @@ const removeFromWatch = async (id: number) => {
     await fetchWatchlist();
   } finally {
     removingWatch.value[id] = false;
+  }
+};
+
+const toggleWatchSelect = (id: number) => {
+  const next = new Set(selectedWatchIds.value);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  selectedWatchIds.value = next;
+};
+
+const allWatchSelected = computed(
+  () => watchlistItems.value.length > 0 && selectedWatchIds.value.size === watchlistItems.value.length,
+);
+
+const toggleWatchSelectAll = () => {
+  if (allWatchSelected.value) {
+    selectedWatchIds.value = new Set();
+  } else {
+    selectedWatchIds.value = new Set(watchlistItems.value.map((w) => w.id));
+  }
+};
+
+const selectDroppedWatch = () => {
+  selectedWatchIds.value = new Set(droppedWatchItems.value.map((w) => w.id));
+};
+
+const bulkRemoveWatch = async () => {
+  const ids = Array.from(selectedWatchIds.value);
+  if (!ids.length) return;
+  if (!confirm(`選択した ${ids.length} 件をウォッチリストから外しますか?`)) return;
+  bulkRemoving.value = true;
+  try {
+    const r = await fetch("/api/watchlist/bulk-delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids }),
+    });
+    if (!r.ok) {
+      const j = (await r.json().catch(() => ({}))) as { error?: string };
+      alert(`削除失敗: ${j.error ?? r.status}`);
+      return;
+    }
+    selectedWatchIds.value = new Set();
+    await fetchWatchlist();
+  } finally {
+    bulkRemoving.value = false;
   }
 };
 
@@ -732,10 +782,39 @@ onMounted(async () => {
         <div v-if="droppedWatchItems.length" class="drop-warn">
           <strong>⚠ 除外推奨 {{ droppedWatchItems.length }}件</strong> ·
           直近signalから遠ざかった銘柄があります。買う必要がない銘柄として外すのが推奨です。
+          <button
+            v-if="isOwner"
+            type="button"
+            class="watch-select-dropped"
+            @click="selectDroppedWatch"
+          >
+            除外推奨をまとめて選択
+          </button>
+        </div>
+        <div v-if="isOwner" class="watch-bulk-bar">
+          <span class="watch-bulk-count">
+            {{ selectedWatchIds.size }} / {{ watchlistItems.length }} 件選択中
+          </span>
+          <button
+            type="button"
+            class="sell-btn danger"
+            :disabled="!selectedWatchIds.size || bulkRemoving"
+            @click="bulkRemoveWatch"
+          >
+            {{ bulkRemoving ? "削除中..." : `選択を削除 (${selectedWatchIds.size})` }}
+          </button>
         </div>
         <table class="pattern-stats-table fx-trades">
           <thead>
             <tr>
+              <th v-if="isOwner" class="watch-check-col">
+                <input
+                  type="checkbox"
+                  :checked="allWatchSelected"
+                  :indeterminate.prop="selectedWatchIds.size > 0 && !allWatchSelected"
+                  @change="toggleWatchSelectAll"
+                />
+              </th>
               <th>状態</th>
               <th>追加日</th>
               <th class="num">経過</th>
@@ -750,6 +829,13 @@ onMounted(async () => {
           </thead>
           <tbody>
             <tr v-for="w in watchlistItems" :key="w.id" :class="{ 'drop-row': w.dropped || w.priceRanAway }">
+              <td v-if="isOwner" class="watch-check-col">
+                <input
+                  type="checkbox"
+                  :checked="selectedWatchIds.has(w.id)"
+                  @change="toggleWatchSelect(w.id)"
+                />
+              </td>
               <td>
                 <span v-if="w.inTodaysSignal" class="result-tag win">★ 再発生</span>
                 <span v-else-if="w.priceRanAway" class="result-tag drop">除外推奨 (上抜け)</span>
@@ -1478,6 +1564,46 @@ main {
   border-radius: 6px;
   margin: 0.5rem 0;
   font-size: 0.85rem;
+}
+.watch-select-dropped {
+  margin-left: 0.6rem;
+  padding: 0.2rem 0.6rem;
+  background: #fff;
+  color: #991b1b;
+  border: 1px solid #fca5a5;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.watch-select-dropped:hover {
+  background: #fee2e2;
+}
+.watch-bulk-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0;
+  margin-bottom: 0.4rem;
+}
+.watch-bulk-count {
+  font-size: 0.85rem;
+  color: #475569;
+}
+.sell-btn.danger {
+  background: #b91c1c;
+}
+.sell-btn.danger:hover {
+  background: #991b1b;
+}
+.watch-check-col {
+  width: 2.2rem;
+  text-align: center;
+}
+.watch-check-col input[type="checkbox"] {
+  cursor: pointer;
+  width: 1.05rem;
+  height: 1.05rem;
 }
 .drop-row td {
   background: #fef2f2;
