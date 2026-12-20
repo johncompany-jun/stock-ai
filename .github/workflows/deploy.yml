@@ -36,6 +36,8 @@ jobs:
         run: |
           bunx wrangler d1 execute stock-ai --remote --file=drizzle/0015_add_waitlist.sql
           bunx wrangler d1 execute stock-ai --remote --file=drizzle/0016_add_contacts.sql
+          # 0017: ALTER TABLE ADD COLUMN は冪等でないので2回目以降は失敗を無視
+          bunx wrangler d1 execute stock-ai --remote --file=drizzle/0017_add_exit_reason.sql || true
 
       - name: Build client (Tailwind CSS + Vite)
         run: bun run build

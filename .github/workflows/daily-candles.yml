@@ -41,6 +41,9 @@ jobs:
       - name: Backfill pattern_picks actuals (5/15/30d)
         run: bun run scripts/pattern-backfill.ts --remote --apply
 
+      - name: Auto-manage virtual portfolio (entries / exits)
+        run: bun run scripts/auto-portfolio-manage.ts --remote --apply
+
       - name: Summary
         if: always()
         run: |
@@ -48,3 +51,5 @@ jobs:
             "SELECT COUNT(DISTINCT code) AS codes, COUNT(*) AS rows, MAX(date) AS latest FROM candles"
           bunx wrangler d1 execute stock-ai --remote --command \
             "SELECT COUNT(*) AS picks, SUM(CASE WHEN return_30d_pct IS NOT NULL THEN 1 ELSE 0 END) AS with_30d, ROUND(AVG(return_30d_pct),3) AS avg_30d, ROUND(100.0 * SUM(CASE WHEN return_30d_pct > 0 THEN 1 ELSE 0 END) / NULLIF(COUNT(return_30d_pct),0), 2) AS wr_30d FROM pattern_picks"
+          bunx wrangler d1 execute stock-ai --remote --command \
+            "SELECT SUM(CASE WHEN sell_date IS NULL THEN 1 ELSE 0 END) AS open_pos, SUM(CASE WHEN sell_date IS NOT NULL THEN 1 ELSE 0 END) AS closed_pos, ROUND(SUM(CASE WHEN sell_date IS NOT NULL THEN pnl_yen ELSE 0 END)) AS realized_pnl FROM virtual_portfolio_trades"

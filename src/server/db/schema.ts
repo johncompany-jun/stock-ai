@@ -109,6 +109,7 @@ export const virtualPortfolioTrades = sqliteTable(
     sellPrice: real("sell_price"),
     pnlYen: real("pnl_yen"),
     pnlPct: real("pnl_pct"),
+    exitReason: text("exit_reason"),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
   },

@@ -1236,7 +1236,7 @@ app.get("/api/fx-signals", async (c) => {
   });
 });
 
-const PORTFOLIO_START_CAPITAL = 500000;
+const PORTFOLIO_START_CAPITAL = 1_000_000;
 
 const getLatestClose = async (
   db: ReturnType<typeof drizzle>,
@@ -1266,6 +1266,7 @@ app.get("/api/portfolio", async (c) => {
       sellPrice: virtualPortfolioTrades.sellPrice,
       pnlYen: virtualPortfolioTrades.pnlYen,
       pnlPct: virtualPortfolioTrades.pnlPct,
+      exitReason: virtualPortfolioTrades.exitReason,
       createdAt: virtualPortfolioTrades.createdAt,
       name: stocks.name,
     })
@@ -1283,6 +1284,7 @@ app.get("/api/portfolio", async (c) => {
     sellPrice: number | null;
     pnlYen: number | null;
     pnlPct: number | null;
+    exitReason: string | null;
     createdAt: number;
     name: string | null;
   }>;
@@ -1596,6 +1598,7 @@ app.post("/api/portfolio/sell", requireOwner(), async (c) => {
       sellPrice,
       pnlYen,
       pnlPct,
+      exitReason: "manual",
       updatedAt: now,
     })
     .where(eq(virtualPortfolioTrades.id, body.id));

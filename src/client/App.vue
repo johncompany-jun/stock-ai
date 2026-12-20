@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 
-type View = "home" | "watchlist" | "portfolio" | "fx";
+type View = "home" | "portfolio" | "fx";
 const currentView = ref<View>("home");
 
 const apiStatus = ref("checking...");
@@ -228,6 +228,39 @@ const fmtYmd = (ymd: number | null): string => {
 const fmtPct = (n: number) => `${n >= 0 ? "+" : ""}${n.toFixed(2)}%`;
 const fmtYen = (n: number) => `${n >= 0 ? "+" : ""}${Math.round(n).toLocaleString()}円`;
 
+const daysFromYmd = (ymd: number): number => {
+  const s = String(ymd);
+  const buy = Date.UTC(
+    Number(s.slice(0, 4)),
+    Number(s.slice(4, 6)) - 1,
+    Number(s.slice(6, 8)),
+  );
+  const todayJst = new Date(Date.now() + 9 * 3600 * 1000);
+  const today = Date.UTC(
+    todayJst.getUTCFullYear(),
+    todayJst.getUTCMonth(),
+    todayJst.getUTCDate(),
+  );
+  return Math.floor((today - buy) / 86400000);
+};
+const ymdPlusDays = (ymd: number, days: number): number => {
+  const s = String(ymd);
+  const d = new Date(Date.UTC(
+    Number(s.slice(0, 4)),
+    Number(s.slice(4, 6)) - 1,
+    Number(s.slice(6, 8)),
+  ));
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.getUTCFullYear() * 10000 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate();
+};
+const exitReasonLabel = (r: string | null): string => {
+  if (r === "tp_15pct") return "利確 +15%";
+  if (r === "sl_10pct") return "損切 -10%";
+  if (r === "time_90d") return "90日";
+  if (r === "manual") return "手動";
+  return "-";
+};
+
 const ymdToDate = (ymd: number): Date => {
   const y = Math.floor(ymd / 10000);
   const m = Math.floor((ymd / 100) % 100);
@@ -394,6 +427,7 @@ type ClosedTrade = {
   sellPrice: number | null;
   pnlYen: number | null;
   pnlPct: number | null;
+  exitReason: string | null;
 };
 type Portfolio = {
   startCapital: number;
@@ -409,8 +443,6 @@ type Portfolio = {
 };
 const portfolio = ref<Portfolio | null>(null);
 const portfolioLoading = ref(false);
-const buyLots = ref<Record<string, number>>({});
-const buying = ref<Record<string, boolean>>({});
 const selling = ref<Record<number, boolean>>({});
 
 const fetchPortfolio = async () => {
@@ -421,35 +453,6 @@ const fetchPortfolio = async () => {
     portfolio.value = (await r.json()) as Portfolio;
   } finally {
     portfolioLoading.value = false;
-  }
-};
-
-const buyPick = async (p: PatternPick) => {
-  const lots = buyLots.value[p.code] ?? 1;
-  const shares = lots * 100;
-  const investment = p.entryClose * shares;
-  if (!confirm(`${p.code} ${p.name ?? ""} を ${lots}口 (${shares}株) 購入\n投資額: ${investment.toLocaleString()}円`)) return;
-  buying.value[p.code] = true;
-  try {
-    const r = await fetch("/api/portfolio/buy", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        code: p.code,
-        signalDate: p.runDate,
-        buyPrice: p.entryClose,
-        shares,
-      }),
-    });
-    const j = (await r.json()) as { error?: string };
-    if (!r.ok) {
-      alert(`購入失敗: ${j.error}`);
-      return;
-    }
-    await fetchPortfolio();
-    alert(`購入しました: ${p.code} ${lots}口`);
-  } finally {
-    buying.value[p.code] = false;
   }
 };
 
@@ -478,146 +481,8 @@ const openFx = () => {
   currentView.value = "fx";
   if (fxTrades.value.length === 0) fetchFxSignals();
 };
-type WatchlistItem = {
-  id: number;
-  code: string;
-  signalDate: number;
-  entryPrice: number;
-  addedAt: number;
-  note: string | null;
-  name: string | null;
-  currentPrice: number;
-  currentDate: number | null;
-  changePct: number;
-  daysWatching: number;
-  inTodaysSignal: boolean;
-  lastSignalDate: number | null;
-  daysSinceLastSignal: number | null;
-  dropped: boolean;
-  priceRanAway: boolean;
-};
-const watchlistItems = ref<WatchlistItem[]>([]);
-const watchlistLoading = ref(false);
-const watching = ref<Record<string, boolean>>({});
-const removingWatch = ref<Record<number, boolean>>({});
-const selectedWatchIds = ref<Set<number>>(new Set());
-const bulkRemoving = ref(false);
+const heldCodeSet = computed(() => new Set((portfolio.value?.open ?? []).map((o) => o.code)));
 
-const fetchWatchlist = async () => {
-  watchlistLoading.value = true;
-  try {
-    const r = await fetch("/api/watchlist");
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const j = (await r.json()) as { items: WatchlistItem[] };
-    watchlistItems.value = j.items;
-    const validIds = new Set(j.items.map((w) => w.id));
-    selectedWatchIds.value = new Set(Array.from(selectedWatchIds.value).filter((id) => validIds.has(id)));
-  } finally {
-    watchlistLoading.value = false;
-  }
-};
-
-const addToWatch = async (p: PatternPick) => {
-  watching.value[p.code] = true;
-  try {
-    const r = await fetch("/api/watchlist", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code: p.code, signalDate: p.runDate, entryPrice: p.entryClose }),
-    });
-    const j = (await r.json()) as { error?: string; message?: string };
-    if (!r.ok) {
-      alert(`追加失敗: ${j.error}`);
-      return;
-    }
-    await fetchWatchlist();
-  } finally {
-    watching.value[p.code] = false;
-  }
-};
-
-const addAllToWatch = async () => {
-  if (!patternToday.value.length) return;
-  if (!confirm(`今日の ${patternToday.value.length} 件をまとめてウォッチに追加しますか?`)) return;
-  const items = patternToday.value.map((p) => ({
-    code: p.code,
-    signalDate: p.runDate,
-    entryPrice: p.entryClose,
-  }));
-  const r = await fetch("/api/watchlist", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ items }),
-  });
-  const j = (await r.json()) as { added?: number; message?: string };
-  await fetchWatchlist();
-  alert(`${j.added ?? 0} 件追加しました${j.message ? ` (${j.message})` : ""}`);
-};
-
-const removeFromWatch = async (id: number) => {
-  if (!confirm("ウォッチリストから外しますか?")) return;
-  removingWatch.value[id] = true;
-  try {
-    await fetch(`/api/watchlist/${id}`, { method: "DELETE" });
-    await fetchWatchlist();
-  } finally {
-    removingWatch.value[id] = false;
-  }
-};
-
-const toggleWatchSelect = (id: number) => {
-  const next = new Set(selectedWatchIds.value);
-  if (next.has(id)) next.delete(id);
-  else next.add(id);
-  selectedWatchIds.value = next;
-};
-
-const allWatchSelected = computed(
-  () => watchlistItems.value.length > 0 && selectedWatchIds.value.size === watchlistItems.value.length,
-);
-
-const toggleWatchSelectAll = () => {
-  if (allWatchSelected.value) {
-    selectedWatchIds.value = new Set();
-  } else {
-    selectedWatchIds.value = new Set(watchlistItems.value.map((w) => w.id));
-  }
-};
-
-const selectDroppedWatch = () => {
-  selectedWatchIds.value = new Set(droppedWatchItems.value.map((w) => w.id));
-};
-
-const bulkRemoveWatch = async () => {
-  const ids = Array.from(selectedWatchIds.value);
-  if (!ids.length) return;
-  if (!confirm(`選択した ${ids.length} 件をウォッチリストから外しますか?`)) return;
-  bulkRemoving.value = true;
-  try {
-    const r = await fetch("/api/watchlist/bulk-delete", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ids }),
-    });
-    if (!r.ok) {
-      const j = (await r.json().catch(() => ({}))) as { error?: string };
-      alert(`削除失敗: ${j.error ?? r.status}`);
-      return;
-    }
-    selectedWatchIds.value = new Set();
-    await fetchWatchlist();
-  } finally {
-    bulkRemoving.value = false;
-  }
-};
-
-const watchedCodeSet = computed(() => new Set(watchlistItems.value.map((w) => w.code)));
-const droppedWatchItems = computed(() => watchlistItems.value.filter((w) => w.dropped || w.priceRanAway));
-
-const openWatchlist = () => {
-  currentView.value = "watchlist";
-  fetchWatchlist();
-};
 const openPortfolio = () => {
   currentView.value = "portfolio";
   fetchPortfolio();
@@ -638,7 +503,6 @@ onMounted(async () => {
   refreshAuth();
   fetchPatternPicks();
   fetchPortfolio();
-  fetchWatchlist();
 });
 </script>
 
@@ -649,9 +513,6 @@ onMounted(async () => {
       <nav class="app-nav">
         <button :class="{ nav: true, active: currentView === 'home' }" @click="openHome">
           株
-        </button>
-        <button :class="{ nav: true, active: currentView === 'watchlist' }" @click="openWatchlist">
-          ウォッチ
         </button>
         <button :class="{ nav: true, active: currentView === 'portfolio' }" @click="openPortfolio">
           ポートフォリオ
@@ -743,49 +604,27 @@ onMounted(async () => {
       <div v-if="patternLoading" class="pattern-msg">読み込み中...</div>
       <div v-else-if="!patternToday.length" class="pattern-msg">本日は候補なし（マッチゼロ）</div>
       <template v-else>
-      <div v-if="isOwner" class="pattern-actions">
-        <button class="watch-all-btn" @click="addAllToWatch">今日の {{ patternToday.length }}件をまとめてウォッチ</button>
-      </div>
+      <p v-if="isOwner" class="auto-note">
+        🤖 候補は毎日の cron で自動的にポートフォリオへ組み入れられます (上限 10件・1件10万円)。
+      </p>
       <table class="pattern-table">
         <thead>
           <tr>
+            <th>状態</th>
             <th>コード</th>
             <th>銘柄名</th>
             <th class="num">エントリー</th>
-            <th v-if="isOwner" class="num">口数</th>
-            <th v-if="isOwner">仮想記録</th>
-            <th v-if="isOwner">ウォッチ</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="p in patternToday" :key="p.code" :class="{ 'watched-row': watchedCodeSet.has(p.code) }">
+          <tr v-for="p in patternToday" :key="p.code" :class="{ 'held-row': heldCodeSet.has(p.code) }">
             <td>
-              <span v-if="watchedCodeSet.has(p.code)" class="watched-dot" title="ウォッチ中">★</span>
-              {{ p.code }}
+              <span v-if="heldCodeSet.has(p.code)" class="held-tag">保有中</span>
+              <span v-else class="candidate-tag">候補</span>
             </td>
+            <td>{{ p.code }}</td>
             <td>{{ p.name ?? "-" }}</td>
             <td class="num">{{ Math.round(p.entryClose).toLocaleString() }}円</td>
-            <td v-if="isOwner" class="num">
-              <select v-model.number="buyLots[p.code]" class="lot-select">
-                <option v-for="n in 10" :key="n" :value="n">{{ n }}口 ({{ (n * 100 * p.entryClose).toLocaleString() }}円)</option>
-              </select>
-            </td>
-            <td v-if="isOwner">
-              <button class="buy-btn" :disabled="buying[p.code]" @click="buyPick(p)">
-                {{ buying[p.code] ? "処理中..." : "仮想で記録" }}
-              </button>
-            </td>
-            <td v-if="isOwner">
-              <button
-                v-if="!watchedCodeSet.has(p.code)"
-                class="watch-btn"
-                :disabled="watching[p.code]"
-                @click="addToWatch(p)"
-              >
-                {{ watching[p.code] ? "..." : "追加" }}
-              </button>
-              <span v-else class="watched-tag">★ ウォッチ中</span>
-            </td>
           </tr>
         </tbody>
       </table>
@@ -793,116 +632,15 @@ onMounted(async () => {
 
     </section>
 
-    <section v-else-if="currentView === 'watchlist'" class="pattern-panel">
-      <header class="pattern-header">
-        <h2>ウォッチリスト</h2>
-        <span class="pattern-meta">{{ watchlistItems.length }}件</span>
-      </header>
-      <div v-if="watchlistLoading" class="pattern-msg">読み込み中...</div>
-      <div v-else-if="!watchlistItems.length" class="pattern-msg">
-        ウォッチ中の銘柄はありません。「株」タブからピックを追加してください。
-      </div>
-      <template v-else>
-        <div v-if="droppedWatchItems.length" class="drop-warn">
-          <strong>⚠ 除外推奨 {{ droppedWatchItems.length }}件</strong> ·
-          直近signalから遠ざかった銘柄があります。買う必要がない銘柄として外すのが推奨です。
-          <button
-            v-if="isOwner"
-            type="button"
-            class="watch-select-dropped"
-            @click="selectDroppedWatch"
-          >
-            除外推奨をまとめて選択
-          </button>
-        </div>
-        <div v-if="isOwner" class="watch-bulk-bar">
-          <span class="watch-bulk-count">
-            {{ selectedWatchIds.size }} / {{ watchlistItems.length }} 件選択中
-          </span>
-          <button
-            type="button"
-            class="sell-btn danger"
-            :disabled="!selectedWatchIds.size || bulkRemoving"
-            @click="bulkRemoveWatch"
-          >
-            {{ bulkRemoving ? "削除中..." : `選択を削除 (${selectedWatchIds.size})` }}
-          </button>
-        </div>
-        <table class="pattern-stats-table fx-trades watchlist-table">
-          <thead>
-            <tr>
-              <th v-if="isOwner" class="watch-check-col">
-                <input
-                  type="checkbox"
-                  :checked="allWatchSelected"
-                  :indeterminate.prop="selectedWatchIds.size > 0 && !allWatchSelected"
-                  @change="toggleWatchSelectAll"
-                />
-              </th>
-              <th>状態</th>
-              <th>追加日</th>
-              <th class="num">経過</th>
-              <th>コード</th>
-              <th>銘柄名</th>
-              <th class="num">エントリー</th>
-              <th class="num">現在値</th>
-              <th class="num">変動</th>
-              <th>最後signal</th>
-              <th v-if="isOwner" class="watch-action-col"></th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="w in watchlistItems" :key="w.id" :class="{ 'drop-row': w.dropped || w.priceRanAway }">
-              <td v-if="isOwner" class="watch-check-col">
-                <input
-                  type="checkbox"
-                  :checked="selectedWatchIds.has(w.id)"
-                  @change="toggleWatchSelect(w.id)"
-                />
-              </td>
-              <td>
-                <span v-if="w.inTodaysSignal" class="result-tag win">★ 再発生</span>
-                <span v-else-if="w.priceRanAway" class="result-tag drop">除外推奨 (上抜け)</span>
-                <span v-else-if="w.dropped" class="result-tag drop">除外推奨</span>
-                <span v-else class="result-tag pending">観察中</span>
-              </td>
-              <td>{{ fmtYmd(w.signalDate) }}</td>
-              <td class="num">{{ w.daysWatching }}日</td>
-              <td>{{ w.code }}</td>
-              <td>{{ w.name ?? "-" }}</td>
-              <td class="num">{{ Math.round(w.entryPrice) }}円</td>
-              <td class="num">{{ Math.round(w.currentPrice) }}円</td>
-              <td class="num" :class="{ pos: w.changePct > 0, neg: w.changePct < 0 }">
-                {{ w.changePct > 0 ? "+" : "" }}{{ w.changePct.toFixed(1) }}%
-              </td>
-              <td class="num">
-                <template v-if="w.inTodaysSignal">本日</template>
-                <template v-else-if="w.daysSinceLastSignal !== null">{{ w.daysSinceLastSignal }}日前</template>
-                <template v-else>-</template>
-              </td>
-              <td v-if="isOwner" class="watch-action-col">
-                <button
-                  class="watch-remove-btn"
-                  :disabled="removingWatch[w.id]"
-                  :title="`${w.code} を外す`"
-                  @click="removeFromWatch(w.id)"
-                >
-                  {{ removingWatch[w.id] ? "…" : "×" }}
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </template>
-    </section>
-
     <section v-else-if="currentView === 'portfolio'" class="pattern-panel">
       <header class="pattern-header">
         <h2>ポートフォリオ</h2>
-        <span class="pattern-meta">仮想50万円での検証</span>
+        <span class="pattern-meta">仮想100万円 · 自動運用</span>
       </header>
       <div class="virtual-badge">
-        🧪 仮想50万円での検証です。実取引は行っていません。
+        🧪 仮想100万円での自動運用検証です。実取引は行っていません。
+        <br>
+        <small>エントリー: pattern 発生で自動買い (上限10件・1件10万円) / エグジット: +15% 利確 / -10% 損切 / 90日経過</small>
       </div>
 
       <div v-if="portfolioLoading" class="pattern-msg">読み込み中...</div>
@@ -944,45 +682,52 @@ onMounted(async () => {
           </div>
         </div>
 
-        <h3 class="fx-section-title">保有銘柄 ({{ portfolio.open.length }}件)</h3>
+        <h3 class="fx-section-title">保有銘柄 ({{ portfolio.open.length }} / 10件)</h3>
         <table v-if="portfolio.open.length" class="pattern-stats-table fx-trades">
           <thead>
             <tr>
               <th>買付日</th>
+              <th class="num">経過</th>
               <th>コード</th>
               <th>銘柄名</th>
               <th class="num">買値</th>
-              <th class="num">株数</th>
-              <th class="num">投資額</th>
               <th class="num">現在値</th>
-              <th class="num">評価額</th>
               <th class="num">含み損益</th>
-              <th v-if="isOwner">売却</th>
+              <th>自動エグジット目安</th>
+              <th v-if="isOwner">手動</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="h in portfolio.open" :key="h.id">
               <td>{{ fmtYmd(h.buyDate) }}</td>
+              <td class="num">{{ daysFromYmd(h.buyDate) }}日</td>
               <td>{{ h.code }}</td>
               <td>{{ h.name ?? "-" }}</td>
-              <td class="num">{{ Math.round(h.buyPrice) }}円</td>
-              <td class="num">{{ h.shares }}</td>
-              <td class="num">{{ Math.round(h.investmentYen).toLocaleString() }}円</td>
+              <td class="num">
+                {{ Math.round(h.buyPrice) }}円
+                <span class="pattern-n">{{ h.shares }}株</span>
+              </td>
               <td class="num">{{ Math.round(h.currentPrice) }}円</td>
-              <td class="num">{{ Math.round(h.currentValue).toLocaleString() }}円</td>
               <td class="num" :class="{ pos: h.unrealizedYen > 0, neg: h.unrealizedYen < 0 }">
                 {{ fmtYen(h.unrealizedYen) }}
                 <span class="pattern-n">({{ h.unrealizedPct > 0 ? "+" : "" }}{{ h.unrealizedPct.toFixed(1) }}%)</span>
               </td>
+              <td>
+                <div class="exit-rules">
+                  <span class="exit-rule tp">TP {{ Math.round(h.buyPrice * 1.15) }}円 (+15%)</span>
+                  <span class="exit-rule sl">SL {{ Math.round(h.buyPrice * 0.9) }}円 (-10%)</span>
+                  <span class="exit-rule time">時間 {{ fmtYmd(ymdPlusDays(h.buyDate, 90)) }} ({{ Math.max(0, 90 - daysFromYmd(h.buyDate)) }}日残)</span>
+                </div>
+              </td>
               <td v-if="isOwner">
                 <button class="sell-btn" :disabled="selling[h.id]" @click="sellHolding(h)">
-                  {{ selling[h.id] ? "処理中..." : "仮想で決済" }}
+                  {{ selling[h.id] ? "..." : "決済" }}
                 </button>
               </td>
             </tr>
           </tbody>
         </table>
-        <div v-else class="pattern-msg">保有銘柄なし。「株」タブでピックを購入してください。</div>
+        <div v-else class="pattern-msg">保有銘柄なし。パターン発生待ちです。</div>
 
         <h3 class="fx-section-title">決済済みトレード ({{ portfolio.closed.length }}件)</h3>
         <table v-if="portfolio.closed.length" class="pattern-stats-table fx-trades">
@@ -990,11 +735,11 @@ onMounted(async () => {
             <tr>
               <th>買付</th>
               <th>売却</th>
+              <th>理由</th>
               <th>コード</th>
               <th>銘柄名</th>
               <th class="num">買値</th>
               <th class="num">売値</th>
-              <th class="num">株数</th>
               <th class="num">損益</th>
               <th class="num">率</th>
             </tr>
@@ -1003,11 +748,13 @@ onMounted(async () => {
             <tr v-for="t in portfolio.closed" :key="t.id">
               <td>{{ fmtYmd(t.buyDate) }}</td>
               <td>{{ t.sellDate != null ? fmtYmd(t.sellDate) : "-" }}</td>
+              <td>
+                <span class="exit-reason-tag" :class="t.exitReason ?? ''">{{ exitReasonLabel(t.exitReason) }}</span>
+              </td>
               <td>{{ t.code }}</td>
               <td>{{ t.name ?? "-" }}</td>
               <td class="num">{{ Math.round(t.buyPrice) }}</td>
               <td class="num">{{ t.sellPrice != null ? Math.round(t.sellPrice) : "-" }}</td>
-              <td class="num">{{ t.shares }}</td>
               <td class="num" :class="{ pos: (t.pnlYen ?? 0) > 0, neg: (t.pnlYen ?? 0) < 0 }">
                 {{ t.pnlYen != null ? fmtYen(t.pnlYen) : "-" }}
               </td>
@@ -1555,30 +1302,6 @@ main {
   font-size: 0.85rem;
   color: #78350f;
 }
-.lot-select {
-  padding: 0.2rem 0.3rem;
-  border: 1px solid #cbd2da;
-  border-radius: 4px;
-  font-size: 0.75rem;
-  background: #fff;
-}
-.buy-btn {
-  padding: 0.3rem 0.7rem;
-  background: #2563eb;
-  color: #fff;
-  border: none;
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 0.8rem;
-  font-weight: 600;
-}
-.buy-btn:hover {
-  background: #1d4ed8;
-}
-.buy-btn:disabled {
-  background: #94a3b8;
-  cursor: not-allowed;
-}
 .sell-btn {
   padding: 0.3rem 0.7rem;
   background: #dc2626;
@@ -1596,149 +1319,72 @@ main {
   background: #94a3b8;
   cursor: not-allowed;
 }
-.pattern-actions {
-  margin-bottom: 0.5rem;
-  display: flex;
-  gap: 0.4rem;
-}
-.watch-all-btn {
-  padding: 0.4rem 0.9rem;
-  background: #0ea5e9;
-  color: #fff;
-  border: none;
-  border-radius: 4px;
-  cursor: pointer;
+.auto-note {
+  margin: 0.4rem 0 0.6rem;
+  padding: 0.5rem 0.75rem;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  color: #075985;
+  border-radius: 6px;
   font-size: 0.85rem;
-  font-weight: 600;
 }
-.watch-all-btn:hover {
-  background: #0284c7;
+.held-row td {
+  background: #ecfdf5;
 }
-.watch-btn {
-  padding: 0.3rem 0.6rem;
-  background: #e0f2fe;
-  color: #0369a1;
-  border: 1px solid #7dd3fc;
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-.watch-btn:hover {
-  background: #bae6fd;
-}
-.watch-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-.watched-tag {
+.held-tag {
   display: inline-block;
-  padding: 0.1rem 0.4rem;
-  background: #fef3c7;
-  color: #92400e;
-  border-radius: 4px;
+  padding: 0.15rem 0.5rem;
+  background: #10b981;
+  color: #fff;
+  border-radius: 999px;
   font-size: 0.72rem;
   font-weight: 600;
 }
-.watched-row td {
-  background: #fffbeb;
-}
-.watched-dot {
-  color: #d97706;
-  font-weight: 700;
-  margin-right: 0.25rem;
-}
-.drop-warn {
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #991b1b;
-  padding: 0.5rem 0.75rem;
-  border-radius: 6px;
-  margin: 0.5rem 0;
-  font-size: 0.85rem;
-}
-.watch-select-dropped {
-  margin-left: 0.6rem;
-  padding: 0.2rem 0.6rem;
-  background: #fff;
-  color: #991b1b;
-  border: 1px solid #fca5a5;
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 0.8rem;
+.candidate-tag {
+  display: inline-block;
+  padding: 0.15rem 0.5rem;
+  background: #eef2f7;
+  color: #475569;
+  border-radius: 999px;
+  font-size: 0.72rem;
   font-weight: 600;
 }
-.watch-select-dropped:hover {
-  background: #fee2e2;
-}
-.watch-bulk-bar {
+.exit-rules {
   display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.5rem 0;
-  margin-bottom: 0.4rem;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.72rem;
+  line-height: 1.3;
 }
-.watch-bulk-count {
-  font-size: 0.85rem;
+.exit-rule.tp {
+  color: #047857;
+}
+.exit-rule.sl {
+  color: #b91c1c;
+}
+.exit-rule.time {
   color: #475569;
 }
-.sell-btn.danger {
-  background: #b91c1c;
-}
-.sell-btn.danger:hover {
-  background: #991b1b;
-}
-.watch-check-col {
-  width: 2.2rem;
-  text-align: center;
-}
-.watch-check-col input[type="checkbox"] {
-  cursor: pointer;
-  width: 1.05rem;
-  height: 1.05rem;
-}
-.watchlist-table th,
-.watchlist-table td {
-  padding: 0.65rem 0.75rem;
-  vertical-align: middle;
-}
-.watchlist-table tbody tr + tr td {
-  border-top: 1px solid #eef0f3;
-}
-.watch-action-col {
-  width: 2.4rem;
-  text-align: center;
-}
-.watch-remove-btn {
-  width: 1.8rem;
-  height: 1.8rem;
-  padding: 0;
-  background: transparent;
-  color: #94a3b8;
-  border: 1px solid #e2e8f0;
-  border-radius: 999px;
-  cursor: pointer;
-  font-size: 0.95rem;
-  line-height: 1;
+.exit-reason-tag {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border-radius: 4px;
+  font-size: 0.72rem;
   font-weight: 600;
-  transition: color 0.15s, border-color 0.15s, background 0.15s;
+  background: #e2e8f0;
+  color: #334155;
 }
-.watch-remove-btn:hover {
-  color: #dc2626;
-  border-color: #fca5a5;
-  background: #fef2f2;
+.exit-reason-tag.tp_15pct {
+  background: #d1fae5;
+  color: #065f46;
 }
-.watch-remove-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-.drop-row td {
-  background: #fef2f2;
-  color: #7f1d1d;
-}
-.result-tag.drop {
-  background: #fecaca;
+.exit-reason-tag.sl_10pct {
+  background: #fee2e2;
   color: #991b1b;
+}
+.exit-reason-tag.time_90d {
+  background: #e0e7ff;
+  color: #3730a3;
 }
 .auth-btn {
   margin-left: 0.5rem;
