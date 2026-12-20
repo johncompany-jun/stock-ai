@@ -311,15 +311,35 @@ const fxStartCapital = ref(500000);
 const fxLotSize = ref(10000);
 const fxPipYen = ref(100);
 const fxLoading = ref(false);
-const FX_TRADES_PER_PAGE = 60;
-const fxTradesPage = ref(1);
-const fxTradesTotalPages = computed(() =>
-  Math.max(1, Math.ceil(fxTrades.value.length / FX_TRADES_PER_PAGE)),
-);
-const fxTradesPageItems = computed(() => {
-  const start = (fxTradesPage.value - 1) * FX_TRADES_PER_PAGE;
-  return fxTrades.value.slice(start, start + FX_TRADES_PER_PAGE);
+const fxTradesMonth = ref<string | null>(null);
+
+const fxTradeMonths = computed(() => {
+  const set = new Set<string>();
+  for (const t of fxTrades.value) set.add(t.date.slice(0, 7));
+  return Array.from(set).sort().reverse();
 });
+
+const fxTradesPageItems = computed(() => {
+  if (!fxTradesMonth.value) return fxTrades.value;
+  return fxTrades.value.filter((t) => t.date.startsWith(fxTradesMonth.value as string));
+});
+
+const fxMonthStat = computed(() => {
+  const items = fxTradesPageItems.value;
+  const resolved = items.filter((t) => t.hit != null);
+  const wins = resolved.filter((t) => t.hit === 1).length;
+  const pips = items.reduce((s, t) => s + (t.pnlPips ?? 0), 0);
+  return {
+    n: items.length,
+    resolved: resolved.length,
+    wins,
+    winPct: resolved.length ? Math.round((wins / resolved.length) * 100) : null,
+    pips: Math.round(pips),
+  };
+});
+
+const fmtFxMonthLabel = (ym: string): string =>
+  `${ym.slice(0, 4)}年${Number(ym.slice(5, 7))}月`;
 
 const fetchFxSignals = async () => {
   fxLoading.value = true;
@@ -338,6 +358,10 @@ const fetchFxSignals = async () => {
     fxPipYen.value = j.pipYen;
     fxSummary.value = j.summary;
     fxTrades.value = [...j.trades].reverse();
+    const months = fxTradeMonths.value;
+    if (months.length && (!fxTradesMonth.value || !months.includes(fxTradesMonth.value))) {
+      fxTradesMonth.value = months[0];
+    }
   } finally {
     fxLoading.value = false;
   }
@@ -1051,7 +1075,23 @@ onMounted(async () => {
           </div>
         </div>
 
-        <h3 class="fx-section-title">トレード履歴 ({{ fxTrades.length }}件{{ fxTradesTotalPages > 1 ? ` — ${fxTradesPage}/${fxTradesTotalPages}ページ` : "" }})</h3>
+        <h3 class="fx-section-title">トレード履歴 (全 {{ fxTrades.length }}件)</h3>
+        <div v-if="fxTradeMonths.length" class="fx-month-tabs">
+          <button
+            v-for="ym in fxTradeMonths"
+            :key="ym"
+            type="button"
+            class="fx-month-tab"
+            :class="{ active: fxTradesMonth === ym }"
+            @click="fxTradesMonth = ym"
+          >{{ fmtFxMonthLabel(ym) }}</button>
+        </div>
+        <div v-if="fxTradesMonth" class="fx-month-summary">
+          <strong>{{ fmtFxMonthLabel(fxTradesMonth) }}</strong>
+          · {{ fxMonthStat.n }}件 (解決 {{ fxMonthStat.resolved }})
+          · 勝率 {{ fxMonthStat.winPct != null ? `${fxMonthStat.winPct}%` : "-" }} ({{ fxMonthStat.wins }}勝{{ fxMonthStat.resolved - fxMonthStat.wins }}敗)
+          · 累計 <span :class="{ pos: fxMonthStat.pips > 0, neg: fxMonthStat.pips < 0 }">{{ fxMonthStat.pips > 0 ? "+" : "" }}{{ fxMonthStat.pips }}pips</span>
+        </div>
         <table class="pattern-stats-table fx-trades">
           <thead>
             <tr>
@@ -1090,19 +1130,6 @@ onMounted(async () => {
             </tr>
           </tbody>
         </table>
-        <nav v-if="fxTradesTotalPages > 1" class="fx-trades-nav">
-          <button
-            class="auth-btn"
-            :disabled="fxTradesPage <= 1"
-            @click="fxTradesPage--"
-          >← 前のページ</button>
-          <span class="fx-trades-page-label">{{ fxTradesPage }} / {{ fxTradesTotalPages }} ページ (全 {{ fxTrades.length }}件)</span>
-          <button
-            class="auth-btn"
-            :disabled="fxTradesPage >= fxTradesTotalPages"
-            @click="fxTradesPage++"
-          >次のページ →</button>
-        </nav>
       </div>
     </section>
 
@@ -1316,6 +1343,49 @@ main {
 .fx-trades td,
 .fx-trades th {
   font-size: 0.8rem;
+}
+.fx-month-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-bottom: 0.4rem;
+}
+.fx-month-tab {
+  padding: 0.3rem 0.7rem;
+  border: 1px solid #e2e8f0;
+  background: #fff;
+  color: #475569;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 0.8rem;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.fx-month-tab:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+.fx-month-tab.active {
+  background: #2563eb;
+  color: #fff;
+  border-color: #2563eb;
+  font-weight: 600;
+}
+.fx-month-summary {
+  margin: 0.3rem 0 0.6rem;
+  padding: 0.5rem 0.75rem;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  color: #334155;
+}
+.fx-month-summary .pos {
+  color: #198754;
+  font-weight: 600;
+}
+.fx-month-summary .neg {
+  color: #c0392b;
+  font-weight: 600;
 }
 .dir-badge {
   display: inline-block;
