@@ -804,7 +804,7 @@ onMounted(async () => {
             {{ bulkRemoving ? "削除中..." : `選択を削除 (${selectedWatchIds.size})` }}
           </button>
         </div>
-        <table class="pattern-stats-table fx-trades">
+        <table class="pattern-stats-table fx-trades watchlist-table">
           <thead>
             <tr>
               <th v-if="isOwner" class="watch-check-col">
@@ -824,7 +824,7 @@ onMounted(async () => {
               <th class="num">現在値</th>
               <th class="num">変動</th>
               <th>最後signal</th>
-              <th v-if="isOwner">操作</th>
+              <th v-if="isOwner" class="watch-action-col"></th>
             </tr>
           </thead>
           <tbody>
@@ -856,9 +856,14 @@ onMounted(async () => {
                 <template v-else-if="w.daysSinceLastSignal !== null">{{ w.daysSinceLastSignal }}日前</template>
                 <template v-else>-</template>
               </td>
-              <td v-if="isOwner">
-                <button class="sell-btn" :disabled="removingWatch[w.id]" @click="removeFromWatch(w.id)">
-                  {{ removingWatch[w.id] ? "..." : "削除" }}
+              <td v-if="isOwner" class="watch-action-col">
+                <button
+                  class="watch-remove-btn"
+                  :disabled="removingWatch[w.id]"
+                  :title="`${w.code} を外す`"
+                  @click="removeFromWatch(w.id)"
+                >
+                  {{ removingWatch[w.id] ? "…" : "×" }}
                 </button>
               </td>
             </tr>
@@ -1604,6 +1609,41 @@ main {
   cursor: pointer;
   width: 1.05rem;
   height: 1.05rem;
+}
+.watchlist-table th,
+.watchlist-table td {
+  padding: 0.65rem 0.75rem;
+  vertical-align: middle;
+}
+.watchlist-table tbody tr + tr td {
+  border-top: 1px solid #eef0f3;
+}
+.watch-action-col {
+  width: 2.4rem;
+  text-align: center;
+}
+.watch-remove-btn {
+  width: 1.8rem;
+  height: 1.8rem;
+  padding: 0;
+  background: transparent;
+  color: #94a3b8;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  cursor: pointer;
+  font-size: 0.95rem;
+  line-height: 1;
+  font-weight: 600;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+.watch-remove-btn:hover {
+  color: #dc2626;
+  border-color: #fca5a5;
+  background: #fef2f2;
+}
+.watch-remove-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 .drop-row td {
   background: #fef2f2;
