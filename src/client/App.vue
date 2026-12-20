@@ -1139,26 +1139,43 @@ main {
 }
 .app-nav {
   display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.25rem;
+  background: #f1f5f9;
+  border-radius: 8px;
 }
 .app-nav button.nav {
-  padding: 0.4rem 1rem;
-  border: 1px solid #ccc;
-  background: #fff;
+  padding: 0.45rem 1.1rem;
+  border: none;
+  background: transparent;
   cursor: pointer;
   font-size: 0.9rem;
-  color: #333;
+  color: #475569;
+  border-radius: 6px;
+  transition: background 0.15s, color 0.15s, box-shadow 0.15s;
 }
-.app-nav button.nav:first-child {
-  border-radius: 4px 0 0 4px;
-}
-.app-nav button.nav:last-child {
-  border-left: none;
-  border-radius: 0 4px 4px 0;
+.app-nav button.nav:hover {
+  color: #0f172a;
 }
 .app-nav button.nav.active {
-  background: #2563eb;
-  color: #fff;
-  border-color: #2563eb;
+  background: #fff;
+  color: #0f172a;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+.app-nav .auth-btn {
+  margin-left: 0.6rem;
+  padding: 0.35rem 0.7rem;
+  border: none;
+  background: transparent;
+  color: #64748b;
+  font-size: 0.8rem;
+  border-radius: 6px;
+}
+.app-nav .auth-btn:hover {
+  background: #e2e8f0;
+  color: #0f172a;
 }
 .meta {
   color: #666;
